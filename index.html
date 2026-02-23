@@ -1,0 +1,397 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Personal AI Voice Assistant</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600&display=swap');
+        
+        body {
+            font-family: 'Inter', sans-serif;
+            background: linear-gradient(135deg, #0f172a, #1e293b, #000000);
+            background-size: 400% 400%;
+            animation: gradientBG 15s ease infinite;
+            color: white;
+            overflow: hidden;
+            -webkit-tap-highlight-color: transparent;
+        }
+
+        @keyframes gradientBG {
+            0% { background-position: 0% 50%; }
+            50% { background-position: 100% 50%; }
+            100% { background-position: 0% 50%; }
+        }
+
+        .glass {
+            background: rgba(255, 255, 255, 0.05);
+            backdrop-filter: blur(16px);
+            -webkit-backdrop-filter: blur(16px);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+        }
+
+        /* Animations for Voice States */
+        @keyframes pulse-ring {
+            0% { transform: scale(0.8); box-shadow: 0 0 0 0 rgba(59, 130, 246, 0.7); }
+            70% { transform: scale(1); box-shadow: 0 0 0 20px rgba(59, 130, 246, 0); }
+            100% { transform: scale(0.8); box-shadow: 0 0 0 0 rgba(59, 130, 246, 0); }
+        }
+        
+        .listening-animation {
+            animation: pulse-ring 2s infinite;
+        }
+
+        .spinner {
+            border: 3px solid rgba(255,255,255,0.1);
+            border-left-color: #3b82f6;
+            border-radius: 50%;
+            width: 24px;
+            height: 24px;
+            animation: spin 1s linear infinite;
+            display: inline-block;
+        }
+
+        @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+
+        /* Hide scrollbar for clean UI */
+        ::-webkit-scrollbar { display: none; }
+    </style>
+</head>
+<body class="h-screen w-screen flex justify-center items-center relative">
+
+    <main class="w-full max-w-md h-full flex flex-col relative shadow-2xl">
+        
+        <header class="flex justify-between items-center p-6 z-10">
+            <h1 class="text-xl font-semibold tracking-wide text-white/90">Aira<span class="text-blue-500">.ai</span></h1>
+            <button id="settingsBtn" class="text-2xl text-white/70 hover:text-white transition-colors focus:outline-none">⚙️</button>
+        </header>
+
+        <div id="chatContainer" class="flex-1 overflow-y-auto p-6 flex flex-col gap-4 pb-32">
+            <div class="text-center text-sm text-gray-400 mt-10" id="emptyState">
+                Ready to talk. Tap the mic to begin.
+            </div>
+        </div>
+
+        <div class="absolute bottom-0 w-full p-6 glass rounded-t-3xl z-10 flex flex-col items-center gap-4">
+            
+            <div id="statusIndicator" class="text-sm font-medium text-blue-300 flex items-center gap-2 h-6">
+                </div>
+
+            <div class="flex items-center justify-between w-full px-4">
+                
+                <button id="handsFreeToggle" class="flex flex-col items-center gap-1 focus:outline-none transition-opacity opacity-50">
+                    <span id="hfIcon" class="text-xl">🔁</span>
+                    <span class="text-[10px] uppercase tracking-wider text-gray-400 font-semibold" id="hfText">Hands-Free: OFF</span>
+                </button>
+
+                <button id="micBtn" class="w-16 h-16 rounded-full bg-blue-600 hover:bg-blue-500 flex justify-center items-center text-2xl shadow-[0_0_20px_rgba(59,130,246,0.5)] transition-all transform hover:scale-105 focus:outline-none active:scale-95">
+                    🎤
+                </button>
+
+                <div class="w-12"></div>
+            </div>
+        </div>
+    </main>
+
+    <div id="settingsModal" class="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 hidden flex justify-center items-center p-4">
+        <div class="glass w-full max-w-sm rounded-2xl p-6 flex flex-col gap-5 shadow-2xl transform transition-all scale-95 opacity-0" id="modalContent">
+            <h2 class="text-xl font-semibold text-white">Settings</h2>
+            
+            <div class="flex flex-col gap-2">
+                <label class="text-xs text-gray-400 uppercase tracking-wider font-semibold">OpenRouter API Key</label>
+                <input type="password" id="apiKeyInput" placeholder="sk-or-v1-..." class="bg-black/40 border border-white/10 rounded-lg p-3 text-white focus:outline-none focus:border-blue-500 transition-colors w-full">
+            </div>
+
+            <div class="flex flex-col gap-2">
+                <label class="text-xs text-gray-400 uppercase tracking-wider font-semibold">Model Name</label>
+                <input type="text" id="modelInput" placeholder="e.g. google/gemini-2.5-flash" class="bg-black/40 border border-white/10 rounded-lg p-3 text-white focus:outline-none focus:border-blue-500 transition-colors w-full text-sm">
+            </div>
+
+            <div class="flex justify-end gap-3 mt-4">
+                <button id="closeModalBtn" class="px-4 py-2 rounded-lg text-sm font-medium text-gray-300 hover:bg-white/5 transition-colors">Cancel</button>
+                <button id="saveModalBtn" class="px-4 py-2 rounded-lg text-sm font-medium bg-blue-600 hover:bg-blue-500 text-white transition-colors">Save</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // --- Core State ---
+        let userPrompt = "";
+        let isHandsFree = false;
+        let isListening = false;
+        let isThinking = false;
+        let isSpeaking = false;
+        let conversationHistory = [];
+
+        // --- Elements ---
+        const micBtn = document.getElementById('micBtn');
+        const statusIndicator = document.getElementById('statusIndicator');
+        const chatContainer = document.getElementById('chatContainer');
+        const emptyState = document.getElementById('emptyState');
+        const handsFreeToggle = document.getElementById('handsFreeToggle');
+        const hfIcon = document.getElementById('hfIcon');
+        const hfText = document.getElementById('hfText');
+        
+        // Modal Elements
+        const settingsBtn = document.getElementById('settingsBtn');
+        const settingsModal = document.getElementById('settingsModal');
+        const modalContent = document.getElementById('modalContent');
+        const closeModalBtn = document.getElementById('closeModalBtn');
+        const saveModalBtn = document.getElementById('saveModalBtn');
+        const apiKeyInput = document.getElementById('apiKeyInput');
+        const modelInput = document.getElementById('modelInput');
+
+        // --- System Persona ---
+        const systemPrompt = {
+            role: "system",
+            content: "You are a highly intelligent, natural, and friendly AI assistant. Speak ONLY in pure Hinglish or natural conversational Hindi. Be human, calm, confident, and direct. Keep replies very short. Do not be overly formal. Do not use repeated greetings or robotic confirmations like 'I have processed your request'. Sound like a smart Indian companion. Example: 'Haan, samajh gaya. Bataata hoon.'"
+        };
+        conversationHistory.push(systemPrompt);
+
+        // --- Initialization ---
+        window.addEventListener('DOMContentLoaded', () => {
+            const savedKey = localStorage.getItem('openRouterKey');
+            const savedModel = localStorage.getItem('openRouterModel');
+            if(savedKey) apiKeyInput.value = savedKey;
+            if(savedModel) modelInput.value = savedModel;
+            
+            // Warm up speech synthesis (mobile requirement)
+            window.speechSynthesis.getVoices();
+        });
+
+        // --- Settings Modal Logic ---
+        const openModal = () => {
+            settingsModal.classList.remove('hidden');
+            setTimeout(() => {
+                modalContent.classList.remove('scale-95', 'opacity-0');
+                modalContent.classList.add('scale-100', 'opacity-100');
+            }, 10);
+        };
+
+        const closeModal = () => {
+            modalContent.classList.remove('scale-100', 'opacity-100');
+            modalContent.classList.add('scale-95', 'opacity-0');
+            setTimeout(() => settingsModal.classList.add('hidden'), 200);
+        };
+
+        settingsBtn.addEventListener('click', openModal);
+        closeModalBtn.addEventListener('click', closeModal);
+        saveModalBtn.addEventListener('click', () => {
+            localStorage.setItem('openRouterKey', apiKeyInput.value.trim());
+            localStorage.setItem('openRouterModel', modelInput.value.trim());
+            closeModal();
+            addMessageToUI('System', 'Settings saved.');
+        });
+
+        // --- Web Speech API (Speech-to-Text) ---
+        const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+        if (!SpeechRecognition) {
+            alert("Speech Recognition API is not supported in this browser. Please use Chrome or Safari.");
+        }
+        const recognition = new SpeechRecognition();
+        recognition.continuous = false; // We handle continuous loop manually
+        recognition.interimResults = false;
+        recognition.lang = 'hi-IN'; // Optimized for Hindi/Hinglish
+
+        recognition.onstart = () => {
+            isListening = true;
+            updateStatus("Sun raha hoon...", "listening");
+            micBtn.classList.add('listening-animation', 'bg-red-500');
+            micBtn.classList.remove('bg-blue-600');
+        };
+
+        recognition.onspeechend = () => {
+            recognition.stop();
+        };
+
+        recognition.onresult = (event) => {
+            userPrompt = event.results[0][0].transcript;
+            if(userPrompt.trim() !== "") {
+                addMessageToUI('User', userPrompt);
+                processAIResponse(userPrompt);
+            }
+        };
+
+        recognition.onerror = (event) => {
+            isListening = false;
+            micBtn.classList.remove('listening-animation', 'bg-red-500');
+            micBtn.classList.add('bg-blue-600');
+            
+            if(event.error === 'no-speech') {
+                updateStatus("", "idle");
+                if(isHandsFree && !isSpeaking && !isThinking) {
+                    setTimeout(() => startListening(), 1000); // Retry loop safely
+                }
+            } else {
+                updateStatus("Mic error: " + event.error, "idle");
+            }
+        };
+
+        recognition.onend = () => {
+            isListening = false;
+            micBtn.classList.remove('listening-animation', 'bg-red-500');
+            micBtn.classList.add('bg-blue-600');
+        };
+
+        // --- AI Processing (OpenRouter) ---
+        async function processAIResponse(text) {
+            const apiKey = localStorage.getItem('openRouterKey');
+            const model = localStorage.getItem('openRouterModel');
+
+            if(!apiKey || !model) {
+                const errorMsg = "API Key ya Model name missing hai settings mein.";
+                addMessageToUI('AI', errorMsg);
+                speakText(errorMsg);
+                return;
+            }
+
+            isThinking = true;
+            updateStatus("Soch raha hoon...", "thinking");
+            conversationHistory.push({ role: "user", content: text });
+
+            try {
+                const response = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+                    method: 'POST',
+                    headers: {
+                        'Authorization': `Bearer ${apiKey}`,
+                        'HTTP-Referer': window.location.href,
+                        'X-Title': 'Aira Voice AI',
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({
+                        model: model,
+                        messages: conversationHistory
+                    })
+                });
+
+                if(!response.ok) throw new Error('API fetch failed');
+
+                const data = await response.json();
+                const aiText = data.choices[0].message.content;
+                
+                conversationHistory.push({ role: "assistant", content: aiText });
+                isThinking = false;
+                addMessageToUI('AI', aiText);
+                speakText(aiText);
+
+            } catch (error) {
+                isThinking = false;
+                console.error(error);
+                const fallbackMsg = "Sorry, network issue lag raha hai.";
+                addMessageToUI('AI', fallbackMsg);
+                speakText(fallbackMsg);
+            }
+        }
+
+        // --- Speech Synthesis (Text-to-Speech) ---
+        function speakText(text) {
+            // NEVER listen while AI is speaking
+            if(isListening) recognition.stop();
+            
+            isSpeaking = true;
+            updateStatus("Bol raha hoon...", "speaking");
+            
+            const utterance = new SpeechSynthesisUtterance(text);
+            
+            // Try to set an Indian voice
+            const voices = window.speechSynthesis.getVoices();
+            const hindiVoice = voices.find(v => v.lang === 'hi-IN') || voices.find(v => v.lang === 'en-IN');
+            if(hindiVoice) utterance.voice = hindiVoice;
+            
+            utterance.rate = 1.05; // Slightly faster for natural feel
+
+            utterance.onend = () => {
+                isSpeaking = false;
+                updateStatus("", "idle");
+                
+                // Hands-free continuous loop logic
+                if(isHandsFree) {
+                    setTimeout(() => {
+                        if(isHandsFree && !isSpeaking && !isThinking) {
+                            startListening();
+                        }
+                    }, 600); // Natural pause before listening again
+                }
+            };
+
+            utterance.onerror = () => {
+                isSpeaking = false;
+                updateStatus("", "idle");
+            };
+
+            window.speechSynthesis.speak(utterance);
+        }
+
+        // --- Control Actions ---
+        function startListening() {
+            if(isSpeaking || isThinking) return; // Prevent overlap strictly
+            try {
+                recognition.start();
+            } catch(e) { /* Already started */ }
+        }
+
+        function handleMicTap() {
+            // Interruption Handling: If AI is speaking, instantly stop it and listen
+            if(isSpeaking) {
+                window.speechSynthesis.cancel();
+                isSpeaking = false;
+                setTimeout(startListening, 100);
+                return;
+            }
+
+            if(isListening) {
+                recognition.stop();
+            } else {
+                startListening();
+            }
+        }
+
+        micBtn.addEventListener('click', () => {
+            // First user interaction unlocks Web Speech API audio context
+            if(window.speechSynthesis.speaking) window.speechSynthesis.resume();
+            handleMicTap();
+        });
+
+        // Hands-Free Toggle
+        handsFreeToggle.addEventListener('click', () => {
+            isHandsFree = !isHandsFree;
+            if(isHandsFree) {
+                handsFreeToggle.classList.remove('opacity-50');
+                handsFreeToggle.classList.add('text-blue-400');
+                hfText.innerText = "Hands-Free: ON";
+                if(!isSpeaking && !isThinking && !isListening) startListening();
+            } else {
+                handsFreeToggle.classList.add('opacity-50');
+                handsFreeToggle.classList.remove('text-blue-400');
+                hfText.innerText = "Hands-Free: OFF";
+                if(isListening) recognition.stop();
+            }
+        });
+
+        // --- UI Updates ---
+        function updateStatus(text, state) {
+            statusIndicator.innerHTML = "";
+            if(state === "thinking") {
+                statusIndicator.innerHTML = `<span class="spinner"></span> <span class="text-blue-400">${text}</span>`;
+            } else if(state === "listening") {
+                statusIndicator.innerHTML = `<span class="text-red-400 animate-pulse">${text}</span>`;
+            } else if(state === "speaking") {
+                statusIndicator.innerHTML = `🔊 <span class="text-green-400">${text}</span>`;
+            }
+        }
+
+        function addMessageToUI(sender, text) {
+            if(emptyState) emptyState.style.display = 'none';
+            
+            const msgDiv = document.createElement('div');
+            msgDiv.className = `max-w-[85%] rounded-2xl p-4 text-sm shadow-md ${sender === 'User' ? 'bg-blue-600 text-white self-end rounded-tr-sm' : 'glass text-gray-100 self-start rounded-tl-sm'}`;
+            msgDiv.innerText = text;
+            
+            chatContainer.appendChild(msgDiv);
+            chatContainer.scrollTop = chatContainer.scrollHeight;
+        }
+    </script>
+</body>
+  </html>
+  
